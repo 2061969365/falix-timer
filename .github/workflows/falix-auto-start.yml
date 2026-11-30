@@ -117,20 +117,32 @@ jobs:
           const LOGIN_URL = 'https://client.falixnodes.net/auth/login';
           const COOKIES_PATH = process.env.COOKIES_PATH || '';
 
-          // 多账号：FALIX_ACCOUNTS 为 JSON 数组；未配置时回退到单账号 secrets
+          // 多账号：FALIX_ACCOUNTS 为 JSON 数组，并与单账号 secrets 合并（按 serverId 去重）
           const ACCOUNTS = (() => {
+            const out = [];
+            const seen = new Set();
+            const add = acc => {
+              if (!acc || !acc.email || !acc.password || !acc.serverId) return false;
+              const key = String(acc.serverId);
+              if (seen.has(key)) return false;
+              seen.add(key);
+              out.push(acc);
+              return true;
+            };
             try {
               const raw = JSON.parse(process.env.FALIX_ACCOUNTS || '[]');
-              if (Array.isArray(raw) && raw.length) {
-                const ok = raw.filter(x => x && x.email && x.password && x.serverId);
-                if (ok.length !== raw.length) console.error('FALIX_ACCOUNTS: ' + (raw.length - ok.length) + ' 个条目缺少 email/password/serverId，已跳过');
-                if (ok.length) return ok;
+              if (Array.isArray(raw)) {
+                let skipped = 0;
+                for (const x of raw) if (!add(x)) skipped++;
+                if (skipped) console.error('FALIX_ACCOUNTS: ' + skipped + ' 个条目无效或 serverId 重复，已跳过');
               }
             } catch (e) { console.error('FALIX_ACCOUNTS 解析失败: ' + e.message); }
             if (process.env.FALIX_EMAIL && process.env.FALIX_SERVER_ID) {
-              return [{ email: process.env.FALIX_EMAIL, password: process.env.FALIX_PASSWORD, serverId: process.env.FALIX_SERVER_ID, label: 'default' }];
+              const single = { email: process.env.FALIX_EMAIL, password: process.env.FALIX_PASSWORD, serverId: process.env.FALIX_SERVER_ID, label: 'default' };
+              if (!single.password) console.error('单账号 secrets 缺少 FALIX_PASSWORD，跳过');
+              else if (!add(single)) console.log('单账号 secrets 已在 FALIX_ACCOUNTS 中（serverId 重复），跳过');
             }
-            return [];
+            return out;
           })();
           if (!ACCOUNTS.length) { console.error('未配置 FALIX_ACCOUNTS 或 FALIX_EMAIL/FALIX_SERVER_ID'); process.exit(1); }
 

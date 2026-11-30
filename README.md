@@ -11,7 +11,7 @@
 - **WARP 加速**：`fscarmen/warp-on-actions` 解决广告/IMA 加载问题
 - **定时调度**：`schedule: 17 2 * * *` 每天 02:17 UTC 运行一次
 - **Cookie 缓存**：按账号缓存到 `cookies.json`（key 为 serverId），下次复用免登录；切账号前清 cookie/localStorage/IndexedDB，避免串号
-- **多账号**：`FALIX_ACCOUNTS` JSON 数组按顺序处理，单个账号失败不影响其他账号；全部结束后有失败则 exit 1
+- **多账号**：`FALIX_ACCOUNTS` JSON 数组与单账号 secrets 合并（按 serverId 去重），单个账号失败不影响其他账号；全部结束后有失败则 exit 1
 - **权限最小化**：job 显式声明 `contents: read` + `actions: write`，旧 run 清理不会再 403
 
 ## 快速开始
@@ -29,11 +29,11 @@ Fork 到你自己的 GitHub 账号。
 | `FALIX_EMAIL` | 单账号 | Falix 登录邮箱 | `you@example.com` |
 | `FALIX_PASSWORD` | 单账号 | Falix 密码 | `xxx` |
 | `FALIX_SERVER_ID` | 单账号 | 服务器 ID，即 timer 链接的 `id` 参数 | `YOUR_SERVER_ID` |
-| `FALIX_ACCOUNTS` | 多账号 | JSON 数组，配置后优先于上面三个 | 见下方 |
+| `FALIX_ACCOUNTS` | 多账号 | JSON 数组，与上面三个合并（serverId 去重） | 见下方 |
 | `TG_TOKEN` | 可选 | Telegram Bot Token（用于通知） | `123456:ABC...` |
 | `TG_CHAT_ID` | 可选 | Telegram Chat ID | `123456789` |
 
-> 单账号只配 `FALIX_EMAIL` / `FALIX_PASSWORD` / `FALIX_SERVER_ID` 即可；多账号改用 `FALIX_ACCOUNTS`，单账号 secrets 可留作 fallback。
+> 单账号只配 `FALIX_EMAIL` / `FALIX_PASSWORD` / `FALIX_SERVER_ID` 即可；加小号时保留这三个，把新账号写进 `FALIX_ACCOUNTS`，脚本会合并处理。也可以把所有账号都写进 JSON，重复的 serverId 会自动跳过。
 
 #### 多账号
 
@@ -46,8 +46,8 @@ Fork 到你自己的 GitHub 账号。
 ]
 ```
 
-- 配置后优先使用；未配置或解析失败时回退到 `FALIX_EMAIL` / `FALIX_PASSWORD` / `FALIX_SERVER_ID`
-- 账号按数组顺序串行处理，共用同一个浏览器；每个账号独立 cookie（key = `serverId`），切换前清 cookie/localStorage/IndexedDB
+- 与单账号 secrets 合并；同一 serverId 只处理一次，JSON 条目优先，单账号 secrets 在不重复时追加
+- 账号按数组顺序（JSON 在前，单账号 secrets 在后）串行处理，共用同一个浏览器；每个账号独立 cookie（key = `serverId`），切换前清 cookie/localStorage/IndexedDB
 - 某个账号失败只记录并继续下一个；全部结束后有失败则 job 失败（exit 1），日志和 TG 会带 `[序号/总数] label`
 - `label` 只用于日志/通知，不要填邮箱等敏感信息；Telegram 里的 `<>&` 会被去掉
 - 账号多时把 `timeout-minutes` 调大（默认 60 分钟，约每账号 1.5–2 分钟）
@@ -67,7 +67,7 @@ Fork 到你自己的 GitHub 账号。
 ## 工作流说明
 
 - 每天一次 `schedule` + `workflow_dispatch` 手动触发
-- 多账号：读取 `FALIX_ACCOUNTS` 后串行执行；每个账号独立 cookie，失败隔离，最后汇总 exit code
+- 多账号：读取 `FALIX_ACCOUNTS` 并与单账号 secrets 合并（serverId 去重）后串行执行；每个账号独立 cookie，失败隔离，最后汇总 exit code
 - WARP dual 栈 + DNS 1.1.1.1，保证广告与 Cloudflare 正常加载
 - 登录表单：等待 `__reactProps$`（React hydration）后用原生 setter + `input/change` 事件填值，再回读校验
 - 计时器解析：兼容 `167 小时 46 分钟 9 秒`、`167:46:09`、`167 hours 46 minutes 9 seconds`
