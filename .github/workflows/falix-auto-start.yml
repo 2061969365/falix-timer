@@ -683,9 +683,10 @@ jobs:
 
               const tp = await clickBtn(page, 'add time') || await clickBtn(page, '添加时间');
               if (!tp) {
-                console.log('no extend button found');
+                const onLogin = page.url().includes('/auth/login') || await page.evaluate(() => !!document.querySelector('input[name="email"], input[type="email"]')).catch(()=>false);
+                console.log('no extend button found' + (onLogin ? ' (login page)' : ''));
                 await shot(page, 'timer_03_no_btn').catch(()=>{});
-                return 'no_btn';
+                return onLogin ? 'login' : 'no_btn';
               }
               console.log('click add time ok (attempt ' + attempt + ')');
               await sleep(3000);
@@ -738,6 +739,16 @@ jobs:
               const sp = await clickBtn(page, 'start') || await clickBtn(page, '启动');
               if (!sp) { console.log('no start btn'); break; }
               console.log('click start ok');
+              await sleep(1500);
+              await shot(page, 'start_clicked_r' + round).catch(()=>{});
+              const sd = await page.evaluate(() => {
+                const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+                const msgs = [...document.querySelectorAll('[role="alert"],[role="dialog"],[aria-live],[class*="toast"],[class*="Toast"],[class*="modal"],[class*="Modal"],[class*="snackbar"],[class*="alert"],[class*="error"]')]
+                  .filter(vis).map(e => (e.innerText || '').trim().replace(/\s+/g, ' ')).filter(t => t && t.length < 400).slice(0, 15);
+                const btns = [...document.querySelectorAll('button,[role="button"]')].filter(vis).map(e => ({ t: (e.innerText || '').trim().slice(0, 40), dis: e.disabled, cls: String(e.className).slice(0, 60) })).filter(b => b.t).slice(0, 40);
+                return { url: location.href, msgs, btns };
+              }).catch(e => ({ err: String(e) }));
+              console.log('STARTDIAG r' + round + ' ' + JSON.stringify(sd));
 
               // P1: 广告 modal 可能晚到（IMA 加载慢），等待窗口从 5s 放到 30s；
               // 同时轮询状态，服务器自行进入 starting/online 即直接成功返回。
@@ -820,12 +831,15 @@ jobs:
           });
           console.log('browser ok');
 
-          // 续期相关 API 只记录方法/状态/URL 与时间字段，便于定位加时是否生效
+          // 续期 + 启动相关 API/Server Action：记录方法/状态/URL/关键字段，便于定位
           page.on('response', async res => {
             try {
               const u = res.url();
-              if (!/timer|extend|renew|add.?time|cooldown/i.test(u)) return;
               const req = res.request();
+              const m = req.method();
+              const isTimer = /timer|extend|renew|add.?time|cooldown/i.test(u);
+              const isAction = m !== 'GET' && (/\/api\/.*servers?\//i.test(u) || /\/server\/\d+\//i.test(u));
+              if (!isTimer && !isAction) return;
               let pick = '';
               const ct = (res.headers()['content-type'] || '');
               if (ct.includes('json')) {
@@ -833,13 +847,20 @@ jobs:
                 if (j && typeof j === 'object' && !Array.isArray(j)) {
                   const o = {};
                   for (const [k, v] of Object.entries(j)) {
-                    if (/time|add|extend|remain|cooldown|limit|error|message|success/i.test(k)) o[k] = v;
+                    if (/time|add|extend|remain|cooldown|limit|error|message|success|status|state|server/i.test(k)) o[k] = v;
                   }
                   pick = JSON.stringify(o).slice(0, 300);
                 }
+              } else if (isAction) {
+                const t = await res.text().catch(()=> '');
+                pick = t.replace(/\s+/g, ' ').slice(0, 300);
               }
-              console.log('API ' + req.method() + ' ' + res.status() + ' ' + u.substring(0, 160) + ' ' + pick);
+              const na = req.headers()['next-action'] || '';
+              console.log('API ' + m + ' ' + res.status() + ' ' + u.substring(0, 160) + (na ? ' [action ' + na.slice(0, 12) + ']' : '') + ' ' + pick);
             } catch(e) {}
+          });
+          page.on('requestfailed', req => {
+            if (req.method() !== 'GET') console.log('REQFAIL ' + req.method() + ' ' + req.url().substring(0, 160) + ' ' + ((req.failure() && req.failure().errorText) || ''));
           });
 
           async function runAccount(page, acc, tag, browser) {
@@ -854,9 +875,16 @@ jobs:
             const cookieLoaded = await loadCookies(page, acc.serverId);
             if (cookieLoaded) {
               await page.goto(SERVER_URL, { waitUntil:'domcontentloaded', timeout:30000 }).catch(()=>{});
-              await sleep(3000);
-              const url = page.url();
-              if (url.includes('/server/') && !url.includes('/auth/login')) {
+              // 等页面稳定：控制台按钮/serverTrigger 或登录表单出现，避免把登录页误判为控制台
+              await page.waitForFunction(() => {
+                const login = document.querySelector('input[name="email"], input[type="email"]');
+                const consoleUi = document.querySelector('[class*="console-btn"], [class*="serverTrigger"]');
+                return !!(login || consoleUi);
+              }, { timeout: 20000 }).catch(()=>{});
+              await sleep(1000);
+              const onLogin = page.url().includes('/auth/login') || await page.evaluate(() => !!document.querySelector('input[name="email"], input[type="email"]')).catch(()=>false);
+              const hasConsole = await page.evaluate(() => !!document.querySelector('[class*="console-btn"], [class*="serverTrigger"]')).catch(()=>false);
+              if (!onLogin && hasConsole) {
                 console.log('cookie 有效，直接进入控制台');
                 loggedIn = true;
               } else {
@@ -865,7 +893,11 @@ jobs:
             }
 
             if (!loggedIn) {
-            await page.goto(LOGIN_URL, { waitUntil:'domcontentloaded', timeout:30000 });
+            await page.goto(LOGIN_URL, { waitUntil:'domcontentloaded', timeout:30000 }).catch(async () => {
+              console.log('login page goto timeout, retry once');
+              await sleep(2000);
+              await page.goto(LOGIN_URL, { waitUntil:'domcontentloaded', timeout:45000 }).catch(()=>{});
+            });
             await page.waitForSelector('input[name="email"], input[type="email"]', { timeout:30000 }).catch(()=>{});
             await sleep(1000);
             await shot(page, '01_login');
@@ -883,7 +915,12 @@ jobs:
             const lp = await clickBtn(page, 'sign in') || await clickBtn(page, '登录');
             if (!lp) await page.keyboard.press('Enter');
 
-            try { await page.waitForNavigation({ timeout:20000, waitUntil:'domcontentloaded' }); } catch { await sleep(5000); }
+            // 登录是客户端跳转，等 URL 离开 /auth/login（最多 60s）；慢请求时按钮会一直 disabled
+            const leftLogin = await page.waitForFunction(() => !location.pathname.startsWith('/auth/login') || location.pathname.startsWith('/auth/2fa'), { timeout: 60000 }).then(()=>true).catch(()=>false);
+            if (!leftLogin) {
+              console.log('login still on /auth/login after 60s');
+              await sleep(3000);
+            }
             await shot(page, '04_after_login');
 
             if (page.url().includes('/auth/2fa')) {
@@ -892,7 +929,14 @@ jobs:
             }
 
             if (page.url().includes('/auth/login')) {
-              const err = await page.evaluate(()=>[...document.querySelectorAll('.invalid-feedback,.alert,.error,[role="alert"]')].map(e=>e.textContent?.trim()).filter(Boolean).join('|')).catch(()=>'');
+              const err = await page.evaluate(() => {
+                const els = [...document.querySelectorAll('.invalid-feedback,.alert,.error,[role="alert"],[class*="error"],[class*="invalid"],[class*="danger"]')];
+                const texts = els.map(e => (e.textContent || '').trim()).filter(t => t && t.length < 200);
+                const body = document.body.innerText || '';
+                const m = body.match(/(Invalid[^\n]{0,80}|Incorrect[^\n]{0,80}|Enter your email[^\n]{0,80}|密码[^\n]{0,40}|邮箱[^\n]{0,40})/i);
+                if (m) texts.push(m[1]);
+                return [...new Set(texts)].join('|').slice(0, 300);
+              }).catch(()=> '');
               console.log('login failed: ' + err);
               throw new Error('login failed: ' + (err || 'unknown'));
             }
@@ -932,6 +976,7 @@ jobs:
             console.log('time before extend: ' + timeBefore + 's');
 
             const ext = await doExtend(page, browser, TIMER_URL);
+            if (ext === 'login') throw new Error('timer page redirected to login');
             await checkTime('extend');
 
             // P1: 地面真值判定——无论 doExtend 返回 ok 还是 unconfirmed/no_btn，
