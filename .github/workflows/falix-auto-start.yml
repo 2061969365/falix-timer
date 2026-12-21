@@ -479,9 +479,20 @@ jobs:
                 }
                 return null;
               }
+              // 新版控制台的服务器状态在 serverTrigger 里（如 "goalse离线" / "uflash1Running"）
+              const trig = document.querySelector('[class*="serverTrigger"]');
+              if (trig) {
+                const t = (trig.innerText || trig.textContent || '').trim().toLowerCase();
+                if (/offline|离线|已停止/.test(t)) return 'offline';
+                if (/starting|启动中|正在启动/.test(t)) return 'starting';
+                if (/online|running|在线|运行中/.test(t)) return 'online';
+              }
               for (const s of ['.server-status','[class*="status"]','[class*="badge"]','.badge'])
                 for (const el of document.querySelectorAll(s)) { const r=w(el); if(r) return r; }
-              return w(document.body) || 'unknown';
+              // 去掉 Premium/通知横幅，避免把 "keeps it online 24/7" 当成服务器 online
+              const clone = document.body.cloneNode(true);
+              clone.querySelectorAll('[class*="notif"],[class*="upgrade"],[class*="banner"],[class*="premium"],[class*="Premium"]').forEach(e => e.remove());
+              return w(clone) || 'unknown';
             });
           }
 
@@ -1034,9 +1045,11 @@ jobs:
             } else if (timeAfter === timeBefore && timeAfter > 0) {
               await tg('⚠️ <b>Falix</b> 计时器时间未增加: ' + timeBefore + 's → ' + timeAfter + 's (ext=' + ext + ')');
               console.log('timer extend failed (time unchanged, ext=' + ext + ')');
+              throw new Error('timer extend failed (time unchanged, ext=' + ext + ')');
             } else {
               await tg('⚠️ <b>Falix</b> 计时器续期失败: <code>' + ext + '</code>（' + timeBefore + '→' + timeAfter + '）');
               console.log('timer extend failed: ' + ext);
+              throw new Error('timer extend failed: ' + ext + ' (' + timeBefore + 's->' + timeAfter + 's)');
             }
           }
 
