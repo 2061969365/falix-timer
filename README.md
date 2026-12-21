@@ -112,3 +112,4 @@ node run.mjs
 - 2026-11-27：多账号改造（`FALIX_ACCOUNTS`）合入。单账号 fallback E2E：run 46018064503 登录后续期 `591173s → 604789s`；run 46018486807 复用 6 个 cookie，`status: offline` 时点击「启动」→ `server already online without ad`，续期至 `604788s`
 - 2026-11-30：合并逻辑验证（JSON 小号 + 单账号 secrets 主号）。run 46360273568：`[1/2] 小号` 登录成功、timer `556678s → 604789s`；`[2/2] default` 复用 6 个 cookie、timer `536021s → 604789s`，两个账号均成功
 - 2026-12-21：登录慢/cookie 误判修复。run 50836422399 诊断：主号启动 API 返回 `402 {"error":"Free servers aren't available on this account, but Premium plans are."}`；run 50838519442（`force_login=true`）小号登录 72s、主号登录 164s 均成功，计时器续到 `604789/604790s`，主号 402 被识别并停止重试
+- 2026-12-21：主号切换后验证。run 50844013659：小号与主号均在线，计时器续到 `604789s`（168h 上限）；`getStatus` 改为优先读 `serverTrigger`，计时器续期失败会抛出
