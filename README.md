@@ -6,7 +6,7 @@
 ## 功能
 
 - **计时器续期**：打开 timer 页 → 处理 Turnstile → 点击 `Add Time/添加时间` → 调用 `/timer/extend` → 回到 timer 页读取新读数，读数增加即成功；单次最多补 3 次，计时器达到 168h 上限时自动停止
-- **服务器保活**：登录后访问 `/server/<ID>/console`，离线时点击 `Start/启动`，轮询状态直到 `starting/online`，最多 3 轮
+- **服务器保活**：登录后访问 `/server/<ID>/console`，离线时点击 `Start/启动`，轮询状态直到 `starting/online`，最多 3 轮；若 API 返回 402（如 `Free servers aren't available on this account, but Premium plans are.`），立即停止重试并输出 `::warning::`，计时器仍会续期
 - **真人浏览器**：`puppeteer-real-browser` + `turnstile:true` 自动处理 Cloudflare Turnstile；登录表单在 hydration 后直接写值，避免被 React 覆盖或焦点被 solver 抢走
 - **WARP 加速**：`fscarmen/warp-on-actions` 解决广告/IMA 加载问题
 - **定时调度**：`schedule: 17 2 * * *` 每天 02:17 UTC 运行一次
@@ -55,7 +55,7 @@ Fork 到你自己的 GitHub 账号。
 ### 3. 触发运行
 
 - **自动**：每天 `02:17 UTC` 定时触发（`schedule: 17 2 * * *`）
-- **手动**：`Actions` → `Falix Auto Start` → `Run workflow` → `Run workflow`
+- **手动**：`Actions` → `Falix Auto Start` → `Run workflow` → `Run workflow`；可勾选 `force_login` 忽略 cookie 强制重新登录（测试登录流程）
 
 ### 4. 查看结果
 
@@ -69,7 +69,8 @@ Fork 到你自己的 GitHub 账号。
 - 每天一次 `schedule` + `workflow_dispatch` 手动触发
 - 多账号：读取 `FALIX_ACCOUNTS` 并与单账号 secrets 合并（serverId 去重）后串行执行；每个账号独立 cookie，失败隔离，最后汇总 exit code
 - WARP dual 栈 + DNS 1.1.1.1，保证广告与 Cloudflare 正常加载
-- 登录表单：等待 `__reactProps$`（React hydration）后用原生 setter + `input/change` 事件填值，再回读校验
+- 登录表单：等待 `__reactProps$`（React hydration）后用原生 setter + `input/change` 事件填值，再回读校验；提交后最多等 90s 离开 `/auth/login`（慢请求时按钮会一直 disabled），登录页 `goto` 超时重试一次
+- Cookie：加载后先等控制台 UI 或登录表单，只有确认控制台存在才视为有效，避免把登录页误判成控制台
 - 计时器解析：兼容 `167 小时 46 分钟 9 秒`、`167:46:09`、`167 hours 46 minutes 9 seconds`
 - `Keepalive.yml`：每 3 天自动提交 `keep-alive.txt` 防止仓库 60 天休眠
 
@@ -95,6 +96,9 @@ node run.mjs
 ## 常见问题
 
 - **登录失败**：检查日志是否出现 `React ready` 与 `email/password OK (js)`；若为 `login failed: ...`，检查 Secrets、Turnstile 是否超时、WARP 是否生效
+- **登录很久 / `login failed: unknown`**：登录请求慢时按钮会 disabled；脚本已等 90s，仍失败可手动触发并勾选 `force_login` 复测
+- **`cookie 有效` 但状态 `unknown`/`no_btn`**：旧逻辑只看 URL；现在会等控制台 UI，登录页会被识别并重新登录
+- **启动被 402 拒绝**：Falix 现在对部分账号禁用免费服务器启动（`Free servers aren't available on this account, but Premium plans are.`）。脚本会输出 `::warning::Falix 启动被拒: ...` 并停止重试，计时器仍会续期；需要升级 Premium 或换账号/服务器，脚本无法绕过
 - **账号启用 2FA**：脚本会输出 `login requires 2FA`，该账号记为失败并继续其他账号；需要关闭 2FA 或改用 cookie 方案
 - **多账号里某个账号失败**：日志/TG 显示 `[i/N] label 失败: ...`，其他账号继续；最后 job 为红，按提示单独修该账号
 - **no extend button**：计时器可能已满或页面未加载，查看截图 `timer_01_loaded.png`
@@ -107,3 +111,4 @@ node run.mjs
 - 2026-11-03：新版计时器格式与加时流程。run 41677473480 日志显示 `POST .../timer/extend` → `Timer has been extended.`，读数 `604567s → 604791s`（168h 封顶），判定成功
 - 2026-11-27：多账号改造（`FALIX_ACCOUNTS`）合入。单账号 fallback E2E：run 46018064503 登录后续期 `591173s → 604789s`；run 46018486807 复用 6 个 cookie，`status: offline` 时点击「启动」→ `server already online without ad`，续期至 `604788s`
 - 2026-11-30：合并逻辑验证（JSON 小号 + 单账号 secrets 主号）。run 46360273568：`[1/2] 小号` 登录成功、timer `556678s → 604789s`；`[2/2] default` 复用 6 个 cookie、timer `536021s → 604789s`，两个账号均成功
+- 2026-12-21：登录慢/cookie 误判修复。run 50836422399 诊断：主号启动 API 返回 `402 {"error":"Free servers aren't available on this account, but Premium plans are."}`；run 50838519442（`force_login=true`）小号登录 72s、主号登录 164s 均成功，计时器续到 `604789/604790s`，主号 402 被识别并停止重试

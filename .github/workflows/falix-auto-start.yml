@@ -940,9 +940,9 @@ jobs:
             if (!lp) await page.keyboard.press('Enter');
 
             // 登录是客户端跳转，等 URL 离开 /auth/login（最多 60s）；慢请求时按钮会一直 disabled
-            const leftLogin = await page.waitForFunction(() => !location.pathname.startsWith('/auth/login') || location.pathname.startsWith('/auth/2fa'), { timeout: 60000 }).then(()=>true).catch(()=>false);
+            const leftLogin = await page.waitForFunction(() => !location.pathname.startsWith('/auth/login') || location.pathname.startsWith('/auth/2fa'), { timeout: 90000 }).then(()=>true).catch(()=>false);
             if (!leftLogin) {
-              console.log('login still on /auth/login after 60s');
+              console.log('login still on /auth/login after 90s');
               await sleep(3000);
             }
             await shot(page, '04_after_login');
