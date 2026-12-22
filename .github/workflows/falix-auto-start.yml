@@ -450,6 +450,7 @@ jobs:
           async function solveTurnstile(page, timeoutMs) {
             timeoutMs = timeoutMs || 30000;
             const end = Date.now() + timeoutMs;
+            let clicked = 0;
             console.log('[turnstile] waiting for auto-solve...');
             while (Date.now() < end) {
               if (await hasTurnstileToken(page)) {
@@ -459,6 +460,25 @@ jobs:
                 });
                 console.log('[turnstile] solved, token len=' + (token ? token.length : 0));
                 return true;
+              }
+              if (clicked < 1) {
+                const box = await page.evaluate(() => {
+                  const els = [...document.querySelectorAll('.cf-turnstile, iframe[src*="challenges.cloudflare.com"], [class*="turnstile"]')];
+                  for (const el of els) {
+                    const r = el.getBoundingClientRect();
+                    if (r.width >= 150 && r.height >= 30) return { x: r.x, y: r.y, w: r.width, h: r.height, tag: el.tagName, cls: String(el.className).slice(0, 60) };
+                  }
+                  return null;
+                }).catch(() => null);
+                if (box) {
+                  const x = box.x + Math.min(28, box.w * 0.1);
+                  const y = box.y + box.h / 2;
+                  await page.mouse.move(x - 4, y - 2).catch(()=>{});
+                  await sleep(120);
+                  await page.mouse.click(x, y).catch(()=>{});
+                  clicked++;
+                  console.log('[turnstile] clicked checkbox at ' + Math.round(x) + ',' + Math.round(y) + ' (' + box.tag + ' ' + box.cls + ')');
+                }
               }
               await sleep(1000);
             }
@@ -855,7 +875,7 @@ jobs:
           }
 
           const { browser, page } = await connect({
-            headless: false, turnstile: true, disableXvfb: false,
+            headless: false, turnstile: false, disableXvfb: false,
             args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--window-size=1280,800','--autoplay-policy=no-user-gesture-required'],
             customConfig: { chromePath: '/usr/bin/google-chrome-stable' },
             // P0: 120s 内新 attach 的广告 iframe 不响应就会定时引爆，提到 300s
@@ -943,9 +963,21 @@ jobs:
             await shot(page, '02_creds');
             if (!emailOk || !passOk) throw new Error('登录表单填写失败: email=' + emailOk + ' password=' + passOk);
 
-            const tOk = await solveTurnstile(page, 15000);
+            let tOk = await solveTurnstile(page, 15000);
             console.log(tOk ? 'login turnstile ok' : 'login turnstile unconfirmed');
             await shot(page, '03_turnstile');
+            if (!tOk) {
+              console.log('login turnstile failed, reload and retry');
+              await page.goto(LOGIN_URL, { waitUntil:'domcontentloaded', timeout:45000 }).catch(()=>{});
+              await page.waitForSelector('input[name="email"], input[type="email"]', { timeout:30000 }).catch(()=>{});
+              await sleep(1000);
+              const emailOk2 = await safeType(page, 'input[name="email"], input#email, input[name="email-address"], input[type="email"], input[id="email-address"]', EMAIL, 'email');
+              const passOk2 = await safeType(page, 'input[name="password"], input#password, input[type="password"], input[id="password"]', PASSWORD, 'password');
+              if (!emailOk2 || !passOk2) throw new Error('登录表单填写失败(retry): email=' + emailOk2 + ' password=' + passOk2);
+              tOk = await solveTurnstile(page, 20000);
+              console.log(tOk ? 'login turnstile ok (retry)' : 'login turnstile unconfirmed (retry)');
+              await shot(page, '03_turnstile_retry');
+            }
 
             const lp = await clickBtn(page, 'sign in') || await clickBtn(page, '登录');
             if (!lp) await page.keyboard.press('Enter');
