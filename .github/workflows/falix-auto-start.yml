@@ -42,13 +42,13 @@ jobs:
         with:
           path: /tmp/chrome-cache
           key: chrome-v2
+          save-always: true
 
       - name: Install Chrome
         if: steps.cache-chrome.outputs.cache-hit != 'true'
         run: |
-          wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | sudo apt-key add -
-          echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
-          sudo apt-get update -qq && sudo apt-get install -y google-chrome-stable
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
+          sudo apt-get update -qq && sudo apt-get install -y /tmp/google-chrome.deb
           mkdir -p /tmp/chrome-cache
           sudo cp -a /opt/google/chrome/. /tmp/chrome-cache/
           sudo chown -R $(whoami) /tmp/chrome-cache
