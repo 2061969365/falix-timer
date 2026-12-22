@@ -932,11 +932,13 @@ jobs:
             executablePath: '/usr/bin/google-chrome-stable',
             headless: false,
             ignoreDefaultArgs: ['--enable-automation'],
-            args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-software-rasterizer','--window-size=1280,800','--autoplay-policy=no-user-gesture-required','--disable-blink-features=AutomationControlled','--lang=en-US'],
+            args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--window-size=1280,800','--autoplay-policy=no-user-gesture-required','--disable-blink-features=AutomationControlled','--lang=en-US'],
             defaultViewport: { width: 1280, height: 800 },
             protocolTimeout: 300000,
           });
           const page = await browser.newPage();
+          await page.bringToFront();
+          await page.mouse.move(640, 360).catch(() => {});
           await page.evaluateOnNewDocument(INJECTED_SCRIPT);
           console.log('browser ok');
 
