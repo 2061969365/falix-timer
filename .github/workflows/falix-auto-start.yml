@@ -473,6 +473,12 @@ jobs:
                 if (box) {
                   const x = box.x + Math.min(20, box.w * 0.08);
                   const y = box.y + box.h / 2;
+                  const hit = await page.evaluate(({ x, y }) => {
+                    const el = document.elementFromPoint(x, y);
+                    return el ? (el.tagName + '.' + String(el.className || '').slice(0, 60)) : 'null';
+                  }, { x, y }).catch(() => 'err');
+                  console.log('[turnstile] hit=' + hit + ' box=' + JSON.stringify(box));
+                  console.log('[turnstile] frames=' + page.frames().map(f => f.url().slice(0, 70)).join(' | '));
                   await page.mouse.move(x - 60, y + 25).catch(()=>{});
                   await sleep(150);
                   await page.mouse.move(x - 8, y - 3, { steps: 8 }).catch(()=>{});
@@ -918,6 +924,14 @@ jobs:
           });
           page.on('requestfailed', req => {
             if (req.method() !== 'GET') console.log('REQFAIL ' + req.method() + ' ' + req.url().substring(0, 160) + ' ' + ((req.failure() && req.failure().errorText) || ''));
+          });
+          page.on('console', msg => {
+            const t = msg.text();
+            if (/turnstile|captcha|challenge|cloudflare/i.test(t) && !/JSHandle|font-size/.test(t)) console.log('CONSOLE ' + msg.type() + ' ' + t.substring(0, 200));
+          });
+          page.on('request', req => {
+            const u = req.url();
+            if (/challenges\.cloudflare\.com/.test(u) && (req.method() !== 'GET' || /turnstile|challenge-platform/.test(u))) console.log('CFREQ ' + req.method() + ' ' + u.substring(0, 160));
           });
 
           async function runAccount(page, acc, tag, browser) {
