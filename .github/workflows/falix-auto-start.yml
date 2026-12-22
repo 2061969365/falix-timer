@@ -471,11 +471,14 @@ jobs:
                   return null;
                 }).catch(() => null);
                 if (box) {
-                  const x = box.x + Math.min(20, box.w * 0.08);
-                  const y = box.y + box.h / 2;
+                  const x = box.x + box.w * 0.075;
+                  const y = box.y + box.h * 0.39;
                   const hit = await page.evaluate(({ x, y }) => {
                     const el = document.elementFromPoint(x, y);
-                    return el ? (el.tagName + '.' + String(el.className || '').slice(0, 60)) : 'null';
+                    if (!el) return 'null';
+                    const chain = [];
+                    for (let e = el; e && chain.length < 5; e = e.parentElement) chain.push(e.tagName + '.' + String(e.className || '').slice(0, 40) + (e.id ? '#' + e.id : ''));
+                    return chain.join(' < ');
                   }, { x, y }).catch(() => 'err');
                   console.log('[turnstile] hit=' + hit + ' box=' + JSON.stringify(box));
                   console.log('[turnstile] frames=' + page.frames().map(f => f.url().slice(0, 70)).join(' | '));
