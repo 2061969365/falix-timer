@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: /tmp/chrome-cache
-          key: chrome-v1
+          key: chrome-v2
 
       - name: Install Chrome
         if: steps.cache-chrome.outputs.cache-hit != 'true'
@@ -471,10 +471,12 @@ jobs:
                   return null;
                 }).catch(() => null);
                 if (box) {
-                  const x = box.x + Math.min(28, box.w * 0.1);
+                  const x = box.x + Math.min(20, box.w * 0.08);
                   const y = box.y + box.h / 2;
-                  await page.mouse.move(x - 4, y - 2).catch(()=>{});
-                  await sleep(120);
+                  await page.mouse.move(x - 60, y + 25).catch(()=>{});
+                  await sleep(150);
+                  await page.mouse.move(x - 8, y - 3, { steps: 8 }).catch(()=>{});
+                  await sleep(150);
                   await page.mouse.click(x, y).catch(()=>{});
                   clicked++;
                   console.log('[turnstile] clicked checkbox at ' + Math.round(x) + ',' + Math.round(y) + ' (' + box.tag + ' ' + box.cls + ')');
