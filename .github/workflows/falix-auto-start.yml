@@ -100,7 +100,7 @@ jobs:
         run: |
           python3 - << 'PYEOF'
           script = r"""
-          import { connect } from 'puppeteer-real-browser';
+          import puppeteer from 'puppeteer-core';
           import fs from 'fs';
 
           // P0: puppeteer 内部事件栈抛出的 ProtocolError（如新 attach 的广告 iframe
@@ -885,13 +885,14 @@ jobs:
             return await getStatus(page).catch(()=> 'unknown');
           }
 
-          const { browser, page } = await connect({
-            headless: false, turnstile: false, disableXvfb: false,
-            args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--window-size=1280,800','--autoplay-policy=no-user-gesture-required'],
-            customConfig: { chromePath: '/usr/bin/google-chrome-stable' },
-            // P0: 120s 内新 attach 的广告 iframe 不响应就会定时引爆，提到 300s
-            connectOption: { defaultViewport: { width:1280, height:800 }, protocolTimeout: 300000 },
+          const browser = await puppeteer.launch({
+            executablePath: '/usr/bin/google-chrome-stable',
+            headless: false,
+            args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--window-size=1280,800','--autoplay-policy=no-user-gesture-required','--disable-blink-features=AutomationControlled','--lang=en-US'],
+            defaultViewport: { width: 1280, height: 800 },
+            protocolTimeout: 300000,
           });
+          const [page] = await browser.pages();
           console.log('browser ok');
 
           // 续期 + 启动相关 API/Server Action：记录方法/状态/URL/关键字段，便于定位
@@ -1166,7 +1167,7 @@ jobs:
           attempt=1
           while true; do
             code=0
-            node run.mjs || code=$?
+            xvfb-run -a node run.mjs || code=$?
             if [ "$code" -eq 0 ]; then
               break
             fi
