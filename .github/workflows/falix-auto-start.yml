@@ -63,6 +63,7 @@ jobs:
           google-chrome-stable --version
 
       - name: 启用 WARP（恢复老版本 action 验证 IMA 加载）
+        if: false
         uses: fscarmen/warp-on-actions@v1.3
         with:
           stack: dual
