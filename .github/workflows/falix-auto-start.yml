@@ -63,7 +63,6 @@ jobs:
           google-chrome-stable --version
 
       - name: 启用 WARP（恢复老版本 action 验证 IMA 加载）
-        if: false
         uses: fscarmen/warp-on-actions@v1.3
         with:
           stack: dual
@@ -123,6 +122,43 @@ jobs:
           const TG_CHAT_ID= process.env.TG_CHAT_ID;
           const LOGIN_URL = 'https://client.falixnodes.net/auth/login';
           const COOKIES_PATH = process.env.COOKIES_PATH || '';
+
+          // 来自 dump 仓库的 Turnstile 方案：在 Turnstile iframe 内 hook attachShadow，
+          // 取得 closed shadow DOM 中 checkbox 的相对坐标；同时伪装 iframe 内鼠标事件的 screenX/screenY。
+          const INJECTED_SCRIPT = `(function() {
+            if (window.self === window.top) return;
+            try {
+              function getRandomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+              let screenX = getRandomInt(800, 1200);
+              let screenY = getRandomInt(400, 600);
+              Object.defineProperty(MouseEvent.prototype, 'screenX', { value: screenX });
+              Object.defineProperty(MouseEvent.prototype, 'screenY', { value: screenY });
+            } catch (e) {}
+            try {
+              const originalAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function(init) {
+                const shadowRoot = originalAttachShadow.call(this, init);
+                if (shadowRoot) {
+                  const checkAndReport = () => {
+                    const checkbox = shadowRoot.querySelector('input[type="checkbox"]');
+                    if (checkbox) {
+                      const rect = checkbox.getBoundingClientRect();
+                      if (rect.width > 0 && rect.height > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
+                        window.__turnstile_data = { xRatio: (rect.left + rect.width / 2) / window.innerWidth, yRatio: (rect.top + rect.height / 2) / window.innerHeight };
+                        return true;
+                      }
+                    }
+                    return false;
+                  };
+                  if (!checkAndReport()) {
+                    const observer = new MutationObserver(() => { if (checkAndReport()) observer.disconnect(); });
+                    observer.observe(shadowRoot, { childList: true, subtree: true });
+                  }
+                }
+                return shadowRoot;
+              };
+            } catch (e) { console.error('[inject] hook fail', e); }
+          })();`;
 
           // 多账号：FALIX_ACCOUNTS 为 JSON 数组，并与单账号 secrets 合并（按 serverId 去重）
           const ACCOUNTS = (() => {
@@ -448,10 +484,26 @@ jobs:
             }).catch(()=>false);
           }
 
+          async function dispatchCdpClick(page, x, y) {
+            let client;
+            try {
+              client = await page.createCDPSession();
+              await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+              await sleep(50 + Math.random() * 100);
+              await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+              return true;
+            } catch (e) {
+              console.log('[turnstile] CDP click failed: ' + e.message);
+              return false;
+            } finally {
+              if (client) await client.detach().catch(() => {});
+            }
+          }
+
           async function solveTurnstile(page, timeoutMs) {
             timeoutMs = timeoutMs || 30000;
             const end = Date.now() + timeoutMs;
-            let clicked = 0;
+            let lastClick = 0;
             console.log('[turnstile] waiting for auto-solve...');
             while (Date.now() < end) {
               if (await hasTurnstileToken(page)) {
@@ -462,34 +514,22 @@ jobs:
                 console.log('[turnstile] solved, token len=' + (token ? token.length : 0));
                 return true;
               }
-              if (clicked < 1) {
-                const box = await page.evaluate(() => {
-                  const els = [...document.querySelectorAll('.cf-turnstile, iframe[src*="challenges.cloudflare.com"], [class*="turnstile"]')];
-                  for (const el of els) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width >= 150 && r.height >= 30) return { x: r.x, y: r.y, w: r.width, h: r.height, tag: el.tagName, cls: String(el.className).slice(0, 60) };
-                  }
-                  return null;
-                }).catch(() => null);
-                if (box) {
-                  const x = box.x + Math.min(18, box.w * 0.07);
-                  const y = box.y + box.h / 2;
-                  const hit = await page.evaluate(({ x, y }) => {
-                    const el = document.elementFromPoint(x, y);
-                    if (!el) return 'null';
-                    const chain = [];
-                    for (let e = el; e && chain.length < 5; e = e.parentElement) chain.push(e.tagName + '.' + String(e.className || '').slice(0, 40) + (e.id ? '#' + e.id : ''));
-                    return chain.join(' < ');
-                  }, { x, y }).catch(() => 'err');
-                  console.log('[turnstile] hit=' + hit + ' box=' + JSON.stringify(box));
-                  console.log('[turnstile] frames=' + page.frames().map(f => f.url().slice(0, 70)).join(' | '));
-                  await page.mouse.move(x - 60, y + 25).catch(()=>{});
-                  await sleep(150);
-                  await page.mouse.move(x - 8, y - 3, { steps: 8 }).catch(()=>{});
-                  await sleep(150);
-                  await page.mouse.click(x, y).catch(()=>{});
-                  clicked++;
-                  console.log('[turnstile] clicked checkbox at ' + Math.round(x) + ',' + Math.round(y) + ' (' + box.tag + ' ' + box.cls + ')');
+              if (Date.now() - lastClick >= 5000) {
+                for (const frame of page.frames()) {
+                  try {
+                    const data = await frame.evaluate(() => window.__turnstile_data).catch(() => null);
+                    if (!data) continue;
+                    const iframe = await frame.frameElement().catch(() => null);
+                    if (!iframe) continue;
+                    const box = await iframe.boundingBox().catch(() => null);
+                    if (!box) continue;
+                    const x = box.x + box.width * data.xRatio;
+                    const y = box.y + box.height * data.yRatio;
+                    console.log('[turnstile] click ' + Math.round(x) + ',' + Math.round(y) + ' ratio=' + Number(data.xRatio).toFixed(3) + ',' + Number(data.yRatio).toFixed(3) + ' box=' + JSON.stringify(box));
+                    await dispatchCdpClick(page, x, y);
+                    lastClick = Date.now();
+                    break;
+                  } catch (e) {}
                 }
               }
               await sleep(1000);
@@ -724,7 +764,7 @@ jobs:
               await sleep(1500);
               if (attempt === 1) await shot(page, 'timer_01_loaded').catch(()=>{});
 
-              await solveTurnstile(page, 25000);
+              await solveTurnstile(page, 30000);
               await sleep(1000);
               if (attempt === 1) await shot(page, 'timer_02_turnstile').catch(()=>{});
 
@@ -756,7 +796,7 @@ jobs:
               // 地面真值：回到计时器页重新读数，只有读数增加才算成功
               await page.goto(timerUrl, { waitUntil:'domcontentloaded', timeout:30000 }).catch(()=>{});
               await sleep(2500);
-              await solveTurnstile(page, 15000);
+              await solveTurnstile(page, 20000);
               await sleep(1000);
               const after = await getRemainingTime(page);
               console.log('timer after click (attempt ' + attempt + '): ' + after + 's');
@@ -894,6 +934,7 @@ jobs:
             protocolTimeout: 300000,
           });
           const [page] = await browser.pages();
+          await page.evaluateOnNewDocument(INJECTED_SCRIPT);
           console.log('browser ok');
 
           // 续期 + 启动相关 API/Server Action：记录方法/状态/URL/关键字段，便于定位
@@ -984,7 +1025,7 @@ jobs:
             await shot(page, '02_creds');
             if (!emailOk || !passOk) throw new Error('登录表单填写失败: email=' + emailOk + ' password=' + passOk);
 
-            let tOk = await solveTurnstile(page, 15000);
+            let tOk = await solveTurnstile(page, 30000);
             console.log(tOk ? 'login turnstile ok' : 'login turnstile unconfirmed');
             await shot(page, '03_turnstile');
             if (!tOk) {
@@ -995,7 +1036,7 @@ jobs:
               const emailOk2 = await safeType(page, 'input[name="email"], input#email, input[name="email-address"], input[type="email"], input[id="email-address"]', EMAIL, 'email');
               const passOk2 = await safeType(page, 'input[name="password"], input#password, input[type="password"], input[id="password"]', PASSWORD, 'password');
               if (!emailOk2 || !passOk2) throw new Error('登录表单填写失败(retry): email=' + emailOk2 + ' password=' + passOk2);
-              tOk = await solveTurnstile(page, 20000);
+              tOk = await solveTurnstile(page, 30000);
               console.log(tOk ? 'login turnstile ok (retry)' : 'login turnstile unconfirmed (retry)');
               await shot(page, '03_turnstile_retry');
             }
