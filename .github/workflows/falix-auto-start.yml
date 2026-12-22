@@ -936,7 +936,7 @@ jobs:
             defaultViewport: { width: 1280, height: 800 },
             protocolTimeout: 300000,
           });
-          const [page] = await browser.pages();
+          const page = await browser.newPage();
           await page.evaluateOnNewDocument(INJECTED_SCRIPT);
           console.log('browser ok');
 
