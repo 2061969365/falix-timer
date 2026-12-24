@@ -101,7 +101,7 @@ async function runStage(name, mode) {
       const client = await page.createCDPSession();
       await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: t.x, y: t.y, button: 'left', clickCount: 1 });
       await sleep(80);
-      await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: targetY(t), button: 'left', clickCount: 1 });
+      await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: t.x, y: t.y, button: 'left', clickCount: 1 });
       await client.detach().catch(() => {});
     } else if (mode === 'xdotool') {
       if (i === 0) focusChromeWindow();
