@@ -464,11 +464,15 @@ def do_extend(page, read_time):
             pass
         sleep_s(1)
 
+        before = read_time(page)
+        if before >= CAP_SECONDS - 3600:
+            log(f"timer already near cap before extend ({before}s), skip")
+            return "capped"
+
         t_ok = solve_turnstile(page, 60)
         log(f"timer turnstile ok={t_ok} (attempt {attempt})")
         shot(page, f"timer_{attempt}_turnstile")
 
-        before = read_time(page)
         if before >= 0:
             last_known = before
         log(f"timer before click (attempt {attempt}): {before}s")
