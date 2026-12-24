@@ -232,8 +232,8 @@ def solve_turnstile(page, timeout_s=60):
 
 
 def fill_react_input(page, selector, value, label):
-    # 等 React hydration
-    end = time.time() + 20
+    # 等 React hydration（Firefox 隔离世界可能看不到 __reactProps$，最多等 3s）
+    end = time.time() + 3
     while time.time() < end:
         ready = page.evaluate("""(sel) => {
             for (const part of sel.split(',')) {
@@ -592,6 +592,23 @@ def run_account(page, acc, idx, total, tag):
                         page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
                     except Exception:
                         pass
+                sleep_s(3)
+                # 已登录访问 /auth/login 会跳到首页等页面：直接跳控制台确认，确认登录态即可
+                if "/auth/login" not in page.url:
+                    log(f"访问登录页被重定向到 {page.url}，检查控制台确认登录态")
+                    try:
+                        page.goto(server_url, wait_until="domcontentloaded", timeout=45000)
+                    except Exception:
+                        pass
+                    sleep_s(4)
+                    has_ui = page.evaluate("() => !!document.querySelector('[class*=\"console-btn\"], [class*=\"serverTrigger\"]')")
+                    if ("/auth/login" not in page.url) and (has_ui or get_status(page) in ("online", "offline", "starting")):
+                        log("已有有效会话，跳过表单登录")
+                        logged_in = True
+                        save_cookies(context, sid)
+                        break
+                if logged_in:
+                    break
                 page.wait_for_selector('input[name="email"], input[type="email"], input#email', timeout=30000)
                 sleep_s(1)
                 shot(page, "01_login" if attempt == 0 else "01_login_retry")
@@ -613,19 +630,20 @@ def run_account(page, acc, idx, total, tag):
                     page.keyboard.press("Enter")
                 log(f"提交登录 ({lp})")
 
-                left_login = False
-                end = time.time() + 90
+                end = time.time() + 150
                 while time.time() < end:
                     p = page.url
                     if "/auth/login" not in p or "/auth/2fa" in p:
-                        left_login = True
                         break
                     sleep_s(1)
+                sleep_s(2)
+                cur_url = page.url
+                left_login = "/auth/login" not in cur_url
                 shot(page, "04_after_login")
-                log(f"leftLogin={left_login} url={page.url}")
+                log(f"leftLogin={left_login} url={cur_url}")
                 if left_login:
                     break
-                log("login still on /auth/login after 90s")
+                log("login still on /auth/login after 150s")
                 if attempt == 1:
                     err = page.evaluate("""() => {
                         const els = [...document.querySelectorAll('[role="alert"],.alert,[class*="error"]')];
