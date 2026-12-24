@@ -1,0 +1,80 @@
+name: TS ErrCode
+
+on:
+  workflow_dispatch:
+
+jobs:
+  errcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install xvfb and Chrome
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y xvfb fonts-liberation fonts-noto-core
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
+          sudo apt-get update -qq && sudo apt-get install -y /tmp/google-chrome.deb
+      - name: WARP
+        uses: fscarmen/warp-on-actions@v1.3
+        with:
+          stack: dual
+          mode: client
+      - run: npm init -y && npm install puppeteer-core@25.7.0
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" node ts-errcode.mjs
+
+  camoufox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: WARP
+        uses: fscarmen/warp-on-actions@v1.3
+        with:
+          stack: dual
+          mode: client
+      - name: Install Camoufox
+        run: |
+          python -m pip install --upgrade pip
+          pip install "camoufox[geoip]"
+          python -m camoufox fetch
+      - name: Check camoufox CLI/API
+        run: python -c "import camoufox, inspect; from camoufox.sync_api import Camoufox; print(camoufox.__version__ if hasattr(camoufox,'__version__') else 'ok'); print(inspect.signature(Camoufox.__init__))"
+      - name: Run Camoufox test
+        run: |
+          cat > camou_test.py << 'EOF'
+          from camoufox.sync_api import Camoufox
+          import time
+          with Camoufox(headless=False, humanize=True, geoip=True) as browser:
+              page = browser.new_page()
+              page.goto("https://client.falixnodes.net/auth/login", wait_until="domcontentloaded", timeout=60000)
+              page.wait_for_timeout(8000)
+              for i in range(8):
+                  tok = page.evaluate("() => { const e = document.querySelector('input[name=\\\"cf-turnstile-response\\\"]'); return e && e.value ? e.value.length : 0; }")
+                  print("iter", i, "token", tok, flush=True)
+                  if tok > 20:
+                      break
+                  # click turnstile checkbox via element bounding box or shadow host
+                  pos = page.evaluate("""() => {
+                    const els = [...document.querySelectorAll('div,iframe')].filter(e => (e.className && String(e.className).includes('cf-turnstile')) || e.tagName==='IFRAME');
+                    for (const e of els) { const r = e.getBoundingClientRect(); if (r.width > 200 && r.width < 400 && r.height > 40 && r.height < 100) return {x: r.x, y: r.y, w: r.width, h: r.height}; }
+                    return null;
+                  }""")
+                  print("pos", pos, flush=True)
+                  if pos:
+                      page.mouse.click(pos["x"] + 27, pos["y"] + pos["h"]/2)
+                  page.wait_for_timeout(5000)
+              page.screenshot(path="camoufox-result.png")
+          EOF
+          xvfb-run -a -s "-screen 0 1920x1080x24" python camou_test.py
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: camoufox-shot
+          path: camoufox-result.png
+          retention-days: 2
