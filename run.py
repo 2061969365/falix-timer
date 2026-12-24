@@ -327,7 +327,7 @@ def get_status(page):
 
 GET_TIME_JS = """() => {
     function parseFrom(text) {
-        const m = text.match(/(\\d{1,3})\\s*(?:hours?|小时|hr|h)\\s*(\\d{1,2})\\s*(?:minutes?|分钟|min|m)\\s*(\\d{1,2})\\s*(?:seconds?|秒|sec|s)\\b/i);
+        const m = text.match(/(\\d{1,3})\\s*(?:hours?|小时)\\D+(\\d{1,2})\\s*(?:minutes?|分钟|分)\\D+(\\d{1,2})\\s*(?:seconds?|秒)/i);
         if (m) return (+m[1])*3600 + (+m[2])*60 + (+m[3]);
         return -1;
     }
@@ -442,7 +442,7 @@ def do_start(page, last_power):
     return get_status(page)
 
 
-def do_extend(page):
+def do_extend(page, read_time):
     log("=== TIMER EXTEND ===")
     timer_url = page.url
     last_known = -1
@@ -468,7 +468,7 @@ def do_extend(page):
         log(f"timer turnstile ok={t_ok} (attempt {attempt})")
         shot(page, f"timer_{attempt}_turnstile")
 
-        before = get_remaining_time(page)
+        before = read_time(page)
         if before >= 0:
             last_known = before
         log(f"timer before click (attempt {attempt}): {before}s")
@@ -488,7 +488,7 @@ def do_extend(page):
         except Exception:
             pass
         sleep_s(3)
-        after = get_remaining_time(page)
+        after = read_time(page)
         log(f"timer after click (attempt {attempt}): {after}s")
         shot(page, f"timer_after_{attempt}")
 
@@ -518,6 +518,15 @@ def run_account(page, acc, idx, total, tag):
     log(f"\n=== {tag} ===")
 
     last_power = {"status": 0, "error": ""}
+    timer_info = {"ts": 0.0}
+
+    def read_time(p):
+        t = get_remaining_time(p)
+        if t >= 0:
+            return t
+        if timer_info["ts"] > 0:
+            return max(0, int(timer_info["ts"] - time.time()))
+        return -1
 
     def on_response(res):
         try:
@@ -530,9 +539,12 @@ def run_account(page, acc, idx, total, tag):
                     if "json" in ct:
                         j = res.json()
                         body = json.dumps(j, ensure_ascii=False)[:300]
-                        if "/console/power" in u and isinstance(j, dict):
-                            last_power["status"] = res.status
-                            last_power["error"] = str(j.get("error") or "")
+                        if isinstance(j, dict):
+                            if "/console/power" in u:
+                                last_power["status"] = res.status
+                                last_power["error"] = str(j.get("error") or "")
+                            if isinstance(j.get("timer"), (int, float)) and j["timer"] > 1_000_000_000:
+                                timer_info["ts"] = float(j["timer"])
                     else:
                         body = res.text()[:200]
                 except Exception:
@@ -630,30 +642,53 @@ def run_account(page, acc, idx, total, tag):
                     page.keyboard.press("Enter")
                 log(f"提交登录 ({lp})")
 
-                end = time.time() + 150
-                while time.time() < end:
-                    p = page.url
-                    if "/auth/login" not in p or "/auth/2fa" in p:
+                session_ok = False
+                for probe in range(5):
+                    # 每段等 25s 看 URL 是否离开登录页
+                    seg_end = time.time() + 25
+                    while time.time() < seg_end:
+                        if "/auth/login" not in page.url:
+                            break
+                        sleep_s(1)
+                    if "/auth/login" not in page.url:
+                        session_ok = True
                         break
-                    sleep_s(1)
-                sleep_s(2)
-                cur_url = page.url
-                left_login = "/auth/login" not in cur_url
+                    # URL 未变也可能是 cookie 已写入但前端未跳转，直接探一次控制台确认会话
+                    log(f"登录提交后第 {probe + 1} 次探测会话...")
+                    try:
+                        page.goto(server_url, wait_until="domcontentloaded", timeout=30000)
+                    except Exception:
+                        pass
+                    sleep_s(3)
+                    has_ui = page.evaluate("() => !!document.querySelector('[class*=\"console-btn\"], [class*=\"serverTrigger\"]')")
+                    if ("/auth/login" not in page.url) and (has_ui or get_status(page) in ("online", "offline", "starting")):
+                        session_ok = True
+                        log("控制台会话确认有效")
+                        break
+                    if attempt == 0 and probe >= 1:
+                        # 确实没登录上，回到登录页走下一次重试
+                        break
+                    try:
+                        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
+                    except Exception:
+                        pass
+                    sleep_s(2)
+
+                left_login = session_ok
                 shot(page, "04_after_login")
-                log(f"leftLogin={left_login} url={cur_url}")
-                if left_login:
+                log(f"session_ok={session_ok} url={page.url}")
+                if session_ok:
                     break
-                log("login still on /auth/login after 150s")
                 if attempt == 1:
                     err = page.evaluate("""() => {
                         const els = [...document.querySelectorAll('[role="alert"],.alert,[class*="error"]')];
                         return els.map(e => (e.textContent||'').trim()).filter(Boolean).join('|').slice(0, 200);
                     }""")
-                    raise RuntimeError("login failed: " + (err or "still on login page"))
+                    raise RuntimeError("login failed: " + (err or "session not established"))
 
             if "/auth/2fa" in page.url:
                 raise RuntimeError("账号启用了 2FA，请关闭 2FA 或改用 cookie")
-            if "/auth/login" in page.url:
+            if ("/auth/login" in page.url) and not logged_in:
                 raise RuntimeError("login failed: still on /auth/login")
             log("login ok")
             save_cookies(context, sid)
@@ -691,10 +726,10 @@ def run_account(page, acc, idx, total, tag):
         except Exception:
             pass
         sleep_s(3)
-        time_before = get_remaining_time(page)
+        time_before = read_time(page)
         log(f"time before extend: {time_before}s")
 
-        ext = do_extend(page)
+        ext = do_extend(page, read_time)
         if ext == "login":
             raise RuntimeError("timer page redirected to login")
 
@@ -703,7 +738,7 @@ def run_account(page, acc, idx, total, tag):
         except Exception:
             pass
         sleep_s(3)
-        time_after = get_remaining_time(page)
+        time_after = read_time(page)
         log(f"time after extend: {time_after}s (ext={ext})")
 
         def fmt(s):
