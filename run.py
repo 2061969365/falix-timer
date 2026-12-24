@@ -508,15 +508,15 @@ def do_extend(page):
     return "ok" if total_gain > 0 else f"unconfirmed(lastKnown={last_known})"
 
 
-def run_account(context, acc, idx, total, tag):
+def run_account(page, acc, idx, total, tag):
     global SHOT_PREFIX
     SHOT_PREFIX = f"a{idx}_"
+    context = page.context
     email, password, sid = acc["email"], acc["password"], str(acc["serverId"])
     server_url = f"https://client.falixnodes.net/server/{sid}/console"
     timer_url = f"https://client.falixnodes.net/timer?id={sid}"
     log(f"\n=== {tag} ===")
 
-    page = context.new_page()
     last_power = {"status": 0, "error": ""}
 
     def on_response(res):
@@ -724,29 +724,34 @@ def main():
         return 1
 
     failed = 0
-    with Camoufox(headless=False, humanize=True, geoip=True) as context:
+    with Camoufox(headless=False, humanize=True, geoip=True, i_know_what_im_doing=True) as browser:
         for i, acc in enumerate(accounts):
             label = re.sub(r"[<>&]", "", str(acc.get("label") or f"acct-{i + 1}"))
             tag = f"[{i + 1}/{len(accounts)}] {label}"
             global CURRENT_TAG
             CURRENT_TAG = tag
+            page = None
             try:
-                clear_storage(context.pages[0] if context.pages else context.new_page(), context)
-                run_account(context, acc, i + 1, len(accounts), tag)
+                page = browser.new_page()
+                run_account(page, acc, i + 1, len(accounts), tag)
             except Exception as e:
                 failed += 1
                 msg = str(e)
                 log(f"{tag} 失败: {msg}")
                 tg(f"❌ <b>Falix</b> [{i + 1}/{len(accounts)}] 失败: {html.escape(msg[:200])}")
-                # 截一张当前页
-                try:
-                    if context.pages:
-                        context.pages[-1].screenshot(path=str(SHOT_DIR / f"a{i + 1}_error.png"), timeout=10000)
-                except Exception:
-                    pass
-                # 浏览器若已断开，直接中断剩余账号
-                if "closed" in msg.lower() or "target" in msg.lower() and "destroyed" in msg.lower():
+                if page:
+                    try:
+                        page.screenshot(path=str(SHOT_DIR / f"a{i + 1}_error.png"), timeout=10000)
+                    except Exception:
+                        pass
+                if "closed" in msg.lower() and "browser" in msg.lower():
                     return 2
+            finally:
+                if page:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
     return 1 if failed else 0
 
 
