@@ -1,19 +1,27 @@
 import puppeteer from 'puppeteer-core';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const CELL_OS = process.env.CELL_OS || 'linux';
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+const CELL_ID = process.env.CELL_ID || 'c1';
+const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome-stable';
+const WIN_UA = process.env.WIN_UA === '1';
+const NO_SCREEN_HOOK = process.env.NO_SCREEN_HOOK === '1';
+const EXTRA_ARGS = (process.env.EXTRA_ARGS || '').split(' ').filter(Boolean);
 
-const INJECTED = `(function() {
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
+
+let hookBody = `(function() {
   if (window.self === window.top) return;
-  try {
+`;
+if (!NO_SCREEN_HOOK) {
+  hookBody += `  try {
     function getRandomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
     let screenX = getRandomInt(800, 1200);
     let screenY = getRandomInt(400, 600);
     Object.defineProperty(MouseEvent.prototype, 'screenX', { value: screenX });
     Object.defineProperty(MouseEvent.prototype, 'screenY', { value: screenY });
-  } catch (e) {}
-  try {
+  } catch (e) {}\n`;
+}
+hookBody += `  try {
     const originalAttachShadow = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function(init) {
       const shadowRoot = originalAttachShadow.call(this, init);
@@ -39,24 +47,24 @@ const INJECTED = `(function() {
   } catch (e) {}
 })();`;
 
-const args = ['--no-sandbox', '--disable-blink-features=AutomationControlled', '--window-size=1280,800', '--lang=en-US'];
-if (CELL_OS === 'windows') args.push('--user-agent=' + UA);
+const args = ['--no-sandbox', '--disable-blink-features=AutomationControlled', '--window-size=1280,800', '--lang=en-US', ...EXTRA_ARGS];
+if (WIN_UA) args.push('--user-agent=' + UA);
 
 const browser = await puppeteer.launch({
-  executablePath: '/usr/bin/google-chrome-stable',
+  executablePath: CHROME_PATH,
   headless: false,
   args,
   defaultViewport: { width: 1280, height: 800 },
 });
 const [page] = await browser.pages();
-if (CELL_OS === 'windows') {
+if (WIN_UA) {
   await page.setUserAgent(UA, {
     brands: [
-      { brand: 'Google Chrome', version: '159' },
-      { brand: 'Chromium', version: '159' },
+      { brand: 'Google Chrome', version: '157' },
+      { brand: 'Chromium', version: '157' },
       { brand: 'Not_A Brand', version: '24' },
     ],
-    fullVersion: '159.0.8154.112',
+    fullVersion: '157.0.8103.78',
     platform: 'Windows',
     platformVersion: '10.0.0',
     architecture: 'x86',
@@ -66,10 +74,9 @@ if (CELL_OS === 'windows') {
     wow64: false,
   });
 }
-await page.evaluateOnNewDocument(INJECTED);
-await page.goto('https://www.cloudflare.com/cdn-cgi/trace', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-const trace = await page.evaluate(() => document.body.innerText).catch(() => '');
-console.log('TRACE ip=' + (trace.match(/ip=([^\s]+)/) || [])[1] + ' loc=' + (trace.match(/loc=([^\s]+)/) || [])[1] + ' warp=' + (trace.match(/warp=([^\s]+)/) || [])[1]);
+await page.evaluateOnNewDocument(hookBody);
+const gl = await page.evaluate(() => { try { const g = document.createElement('canvas').getContext('webgl'); return g ? g.getParameter(37445) + ' | ' + g.getParameter(37446) : 'none'; } catch (e) { return 'err'; } });
+console.log('GL:', gl, 'ver:', await browser.version());
 
 await page.goto('https://client.falixnodes.net/auth/login', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e => console.log('goto err', e.message));
 await page.waitForSelector('.cf-turnstile', { timeout: 25000 }).catch(() => {});
@@ -101,10 +108,8 @@ for (let i = 0; i < 10; i++) {
   if (!clicked) console.log(`iter ${i}: no hook data`);
   await sleep(3000);
 }
-if (!finalToken) {
-  finalToken = await page.evaluate(() => { const el = document.querySelector('input[name="cf-turnstile-response"]'); return el ? (el.value || '').length : 0; });
-}
-console.log('RESULT', JSON.stringify({ os: CELL_OS, tokenLen: finalToken, pass: finalToken > 20 }));
-await page.screenshot({ path: `result-${CELL_OS}.png` }).catch(() => {});
+if (!finalToken) finalToken = await page.evaluate(() => { const el = document.querySelector('input[name="cf-turnstile-response"]'); return el ? (el.value || '').length : 0; });
+console.log('RESULT', JSON.stringify({ cell: CELL_ID, tokenLen: finalToken, pass: finalToken > 20 }));
+await page.screenshot({ path: `result-${CELL_ID}.png` }).catch(() => {});
 await browser.close();
 process.exit(0);

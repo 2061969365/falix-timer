@@ -11,19 +11,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - cell: warp-linux
-            warp: true
-            os: linux
-          - cell: warp-win
-            warp: true
-            os: windows
-          - cell: direct-linux
-            warp: false
-            os: linux
-          - cell: direct-win
-            warp: false
-            os: windows
-    name: ${{ matrix.cell }}
+          - id: cft157
+            cft: true
+            winua: '0'
+            noscreen: '0'
+            extra: ''
+          - id: cft157-winua
+            cft: true
+            winua: '1'
+            noscreen: '0'
+            extra: ''
+          - id: cft157-noscreenhook
+            cft: true
+            winua: '0'
+            noscreen: '1'
+            extra: ''
+          - id: chrome159-swiftshader
+            cft: false
+            winua: '0'
+            noscreen: '1'
+            extra: '--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader'
+    name: ${{ matrix.id }}
 
     steps:
       - name: Checkout
@@ -34,42 +42,41 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install xvfb
-        run: sudo apt-get update -qq && sudo apt-get install -y xvfb
-
-      - name: Install Chrome
+      - name: Install xvfb and Chrome deps
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y xvfb fonts-liberation fonts-dejavu-core fonts-noto-core
           wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
           sudo apt-get update -qq && sudo apt-get install -y /tmp/google-chrome.deb
-          google-chrome-stable --version
+
+      - name: Download CfT 157
+        if: matrix.cft
+        run: |
+          curl -sL https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/linux64/chrome-linux64.zip -o /tmp/cft.zip
+          sudo mkdir -p /opt/cft && sudo unzip -q /tmp/cft.zip -d /opt/cft && sudo chmod -R a+rX /opt/cft
+          ls -la /opt/cft/chrome-linux64/chrome
 
       - name: 启用 WARP
-        if: matrix.warp
         uses: fscarmen/warp-on-actions@v1.3
         with:
           stack: dual
           mode: client
-
-      - name: 修复 DNS
-        if: matrix.warp
-        run: |
-          sudo systemctl stop systemd-resolved 2>/dev/null || true
-          sudo systemctl disable systemd-resolved 2>/dev/null || true
-          sudo rm -f /etc/resolv.conf
-          echo -e "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1" | sudo tee /etc/resolv.conf
 
       - name: Install puppeteer-core
         run: npm init -y && npm install puppeteer-core@25.7.0
 
       - name: Run cell
         env:
-          CELL_OS: ${{ matrix.os }}
-        run: xvfb-run -a -s "-screen 0 1280x1024x24" node ts-cell.mjs
+          CELL_ID: ${{ matrix.id }}
+          CHROME_PATH: ${{ matrix.cft && '/opt/cft/chrome-linux64/chrome' || '/usr/bin/google-chrome-stable' }}
+          WIN_UA: ${{ matrix.winua }}
+          NO_SCREEN_HOOK: ${{ matrix.noscreen }}
+          EXTRA_ARGS: ${{ matrix.extra }}
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" node ts-cell.mjs
 
       - name: Upload screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ts-matrix-${{ matrix.cell }}
+          name: ts-cft-${{ matrix.id }}
           path: result-*.png
           retention-days: 2
