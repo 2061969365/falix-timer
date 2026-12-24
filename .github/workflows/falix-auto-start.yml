@@ -49,11 +49,27 @@ jobs:
           key: falix-cookies-${{ github.run_id }}
           restore-keys: falix-cookies-
 
-      - name: Install Camoufox
+      - name: Install Camoufox Python package
         run: |
           python -m pip install --upgrade pip
           pip install "camoufox[geoip]"
-          python -m camoufox fetch
+
+      - name: Resolve Camoufox dir
+        id: cfp
+        run: python -c "from camoucore.camoucat.pkgman import INSTALL_DIR; print('dir=' + str(INSTALL_DIR))" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Camoufox browser
+        id: cache-camou
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.cfp.outputs.dir }}
+          key: camoucat-v159.0-beta.48-${{ runner.os }}
+
+      - name: Fetch Camoufox binary
+        if: steps.cache-camou.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m camoufox fetch
 
       - name: Run script
         env:
