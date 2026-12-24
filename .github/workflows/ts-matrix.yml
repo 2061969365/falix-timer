@@ -1,0 +1,75 @@
+name: TS Matrix
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cell: warp-linux
+            warp: true
+            os: linux
+          - cell: warp-win
+            warp: true
+            os: windows
+          - cell: direct-linux
+            warp: false
+            os: linux
+          - cell: direct-win
+            warp: false
+            os: windows
+    name: ${{ matrix.cell }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install xvfb
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb
+
+      - name: Install Chrome
+        run: |
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
+          sudo apt-get update -qq && sudo apt-get install -y /tmp/google-chrome.deb
+          google-chrome-stable --version
+
+      - name: 启用 WARP
+        if: matrix.warp
+        uses: fscarmen/warp-on-actions@v1.3
+        with:
+          stack: dual
+          mode: client
+
+      - name: 修复 DNS
+        if: matrix.warp
+        run: |
+          sudo systemctl stop systemd-resolved 2>/dev/null || true
+          sudo systemctl disable systemd-resolved 2>/dev/null || true
+          sudo rm -f /etc/resolv.conf
+          echo -e "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1" | sudo tee /etc/resolv.conf
+
+      - name: Install puppeteer-core
+        run: npm init -y && npm install puppeteer-core@25.7.0
+
+      - name: Run cell
+        env:
+          CELL_OS: ${{ matrix.os }}
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" node ts-cell.mjs
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ts-matrix-${{ matrix.cell }}
+          path: result-*.png
+          retention-days: 2
