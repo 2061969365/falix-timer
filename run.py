@@ -781,7 +781,7 @@ def main():
         return 1
 
     failed = 0
-    with Camoufox(headless=False, humanize=True, geoip=True, i_know_what_im_doing=True) as browser:
+    with Camoufox(headless=False, humanize=True, geoip=True, locale="en-US", i_know_what_im_doing=True) as browser:
         for i, acc in enumerate(accounts):
             label = re.sub(r"[<>&]", "", str(acc.get("label") or f"acct-{i + 1}"))
             tag = f"[{i + 1}/{len(accounts)}] {label}"
